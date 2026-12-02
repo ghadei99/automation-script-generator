@@ -8,6 +8,8 @@ let selectedTestId = '';
 let selectedRunId = '';
 let exportFramework = 'playwright';
 const runtimeSecrets = new Map();
+const runtimeFiles = new Map();
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 let includeEvidence = false;
 let libraryQuery = '';
 let librarySource = 'all';
@@ -91,6 +93,7 @@ const STEP_ICONS = {
   checkbox: '☑',
   radio: '◉',
   submit: '↵',
+  upload: '⬆',
   wait: '…',
   assertVisible: '✓',
   assertExists: '✓',
@@ -123,6 +126,7 @@ function stepTitle(step) {
     case 'checkbox': return `${step.checked ? 'Check' : 'Uncheck'} ${target}`;
     case 'radio': return `Choose ${target}`;
     case 'submit': return `Submit ${target}`;
+    case 'upload': return `Choose file {{${step.paramName || 'file'}}}`;
     case 'wait': return `Wait for ${target}`;
     case 'assertVisible': return `Visible ${target}`;
     case 'assertExists': return `Exists ${target}`;
@@ -183,6 +187,7 @@ function stepSummary(step) {
     case 'checkbox': return `Set ${selectorText(step.selector)} ${step.checked ? 'checked' : 'unchecked'}`;
     case 'radio': return `Select radio ${selectorText(step.selector)}`;
     case 'submit': return `Submit ${selectorText(step.selector)}`;
+    case 'upload': return `Set {{${step.paramName || 'file'}}} on ${selectorText(step.selector)}${step.fileName ? ` (recorded name ${step.fileName})` : ''}`;
     case 'wait': return `Wait for ${selectorText(step.selector)}`;
     case 'assertVisible': return `Assert visible ${selectorText(step.selector)}`;
     case 'assertExists': return `Assert exists ${selectorText(step.selector)}`;
@@ -897,6 +902,26 @@ function renderRun() {
   if (chosen.proposed || chosen.source === 'ai') {
     wrap.append(h('div', { class: 'card' }, 'This is an AI proposal. Running it checks the steps; it does not make the proposal a passing test by itself.'));
   }
+  const fileParams = ASG.listFileParams(chosen.steps || []);
+  if (fileParams.length) {
+    wrap.append(h('div', { class: 'card stack' },
+      h('strong', {}, 'Runtime files'),
+      h('p', { class: 'muted' }, 'Choose the file again for this run. It stays in memory and is not written to extension storage. One file is set on the recorded input.'),
+      ...fileParams.map((name) => {
+        const chosenFile = runtimeFiles.get(name);
+        return h('div', { class: 'stack' },
+          labeled(name, h('input', {
+            type: 'file',
+            'data-file-param': name,
+            onchange: (event) => rememberRuntimeFile(name, event.target.files && event.target.files[0]),
+          })),
+          h('p', { class: 'muted' }, chosenFile
+            ? `Selected ${chosenFile.name}. Kept in memory for this run.`
+            : 'No file selected for this run.')
+        );
+      })
+    ));
+  }
   const secrets = ASG.listSecretParams(chosen.steps || []);
   if (secrets.length) {
     wrap.append(h('div', { class: 'card stack' },
@@ -983,6 +1008,60 @@ async function approveRepair(run, result, repair) {
   updateChrome();
 }
 
+async function rememberRuntimeFile(name, file) {
+  if (!file) return;
+  if (file.size > MAX_UPLOAD_BYTES) {
+    runtimeFiles.delete(name);
+    errorText = `The file for "${name}" is larger than 2 MB. Choose a smaller file. Nothing was stored.`;
+    updateChrome();
+    if (view === 'run') render();
+    return;
+  }
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!bytes.length) {
+      runtimeFiles.delete(name);
+      errorText = `The file for "${name}" was empty. Nothing was stored.`;
+      if (view === 'run') render();
+      else updateChrome();
+      return;
+    }
+    runtimeFiles.set(name, { name: file.name, type: file.type || 'application/octet-stream', bytes });
+    errorText = '';
+  } catch (error) {
+    runtimeFiles.delete(name);
+    errorText = 'The selected file could not be read. Nothing was stored.';
+  }
+  if (view === 'run') render();
+  else updateChrome();
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, Math.min(index + chunk, bytes.length)));
+  }
+  return btoa(binary);
+}
+
+function filesForRun(steps) {
+  const files = {};
+  ASG.listFileParams(steps).forEach((name) => {
+    const file = runtimeFiles.get(name);
+    if (file && file.bytes && file.bytes.length) files[name] = { name: file.name, type: file.type, bytes: file.bytes };
+  });
+  return files;
+}
+
+function filesForMessage(files) {
+  const payload = {};
+  Object.entries(files).forEach(([name, file]) => {
+    payload[name] = { name: file.name, type: file.type, data: bytesToBase64(file.bytes) };
+  });
+  return payload;
+}
+
 async function runChosen() {
   errorText = '';
   if (!targetTab) {
@@ -1002,6 +1081,13 @@ async function runChosen() {
     updateChrome();
     return;
   }
+  const files = filesForRun(selectedSteps);
+  const missingFiles = ASG.missingFileParams(selectedSteps, files);
+  if (missingFiles.length) {
+    errorText = ASG.missingFileMessage(missingFiles);
+    updateChrome();
+    return;
+  }
   const block = ASG.approvalBlock(selectedSteps, 'execution');
   if (block) {
     errorText = block;
@@ -1015,6 +1101,7 @@ async function runChosen() {
       testId: selectedTestId === 'draft' ? undefined : selectedTestId,
       tabId: targetTab.id,
       params,
+      files: filesForMessage(files),
     });
     await reload();
     render();

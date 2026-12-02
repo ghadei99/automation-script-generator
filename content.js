@@ -73,10 +73,12 @@
     const tag = el.tagName.toLowerCase();
     if (tag === 'html' || tag === 'body') return null;
     const inputType = (el.getAttribute('type') || '').toLowerCase();
-    if (tag === 'input' && (inputType === 'hidden' || inputType === 'file')) return null;
+    if (tag === 'input' && inputType === 'hidden') return null;
+    if (tag === 'input' && inputType === 'file' && type !== 'upload') return null;
     const selector = ASG.describeElement(el, document);
     const step = { type, selector };
     if (selector.warning) step.warning = selector.warning;
+    if (type === 'upload') return fileStep(el, step);
     if ((type === 'click' || type === 'dblclick') && !ASG.isSensitiveField(el)) {
       const text = ASG.elementText(el);
       if (text && text.length <= 80) step.textSnapshot = text;
@@ -93,12 +95,57 @@
     return step;
   }
 
+  function bytesFromPayload(payload) {
+    if (!payload) return null;
+    if (typeof payload.data === 'string' && payload.data) {
+      const binary = atob(payload.data);
+      const out = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) out[index] = binary.charCodeAt(index);
+      return out;
+    }
+    if (payload.bytes instanceof Uint8Array) return payload.bytes;
+    if (Array.isArray(payload.bytes)) return Uint8Array.from(payload.bytes);
+    return null;
+  }
+
+  function fileBaseName(value) {
+    const base = String(value || '').replace(/\\/g, '/').split('/').pop() || '';
+    const clean = base.replace(/[\u0000-\u001f]/g, '').slice(0, 180);
+    if (!clean || clean === '.' || clean === '..') return '';
+    return clean;
+  }
+
+  function fileParamFromElement(el) {
+    const raw = el.getAttribute('name') || el.id || el.getAttribute('data-testid') || 'file';
+    const parts = String(raw).split(/[^a-zA-Z0-9]+/).filter(Boolean);
+    let name = parts.map((part, index) => {
+      const lower = part.toLowerCase();
+      return index === 0 ? lower : lower.charAt(0).toUpperCase() + lower.slice(1);
+    }).join('').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 40);
+    if (!name || /^[0-9]/.test(name)) name = `file${name}`;
+    return name || 'file';
+  }
+
+  function fileStep(el, step) {
+    const chosen = el.files ? Array.from(el.files) : [];
+    if (!chosen.length) return null;
+    const fileName = fileBaseName(chosen[0].name);
+    if (!fileName) return null;
+    step.file = true;
+    step.paramName = fileParamFromElement(el);
+    step.fileName = fileName;
+    if (chosen.length > 1) {
+      step.warning = 'Only the first selected file is recorded. Choose it again when the test runs. The file is not stored.';
+    }
+    return step;
+  }
+
   function onClick(event) {
     if (!event.isTrusted || !state.recording) return;
     flushInput();
     const el = targetElement(event, 'click');
     if (!el || !el.matches) return;
-    if (el.matches('input[type="checkbox"], input[type="radio"]')) return;
+    if (el.matches('input[type="checkbox"], input[type="radio"], input[type="file"]')) return;
     emit(stamp(buildStep(el, 'click'), event));
   }
 
@@ -135,6 +182,10 @@
     }
     if (tag !== 'input') return;
     const inputType = (el.getAttribute('type') || '').toLowerCase();
+    if (inputType === 'file') {
+      emit(buildStep(el, 'upload'));
+      return;
+    }
     if (inputType === 'checkbox') emit(buildStep(el, 'checkbox'));
     if (inputType === 'radio') emit(buildStep(el, 'radio'));
   }
@@ -271,6 +322,7 @@
       else el.click();
       return { ok: true, actual: step.type === 'dblclick' ? 'double-clicked' : 'clicked' };
     }
+    if (step.type === 'upload') return executeUpload(step, timeoutMs, message.file);
     if (step.type === 'input' || step.type === 'select') {
       const el = await waitForOne(step.selector, timeoutMs);
       const value = valueFor(step, params);
@@ -328,6 +380,54 @@
       return { ok: false, message: 'Text did not match', expected, actual };
     }
     return { ok: false, message: `Unsupported step type "${step.type || ''}"`, actual: step.type || 'missing' };
+  }
+
+  async function executeUpload(step, timeoutMs, payload) {
+    const el = await waitForOne(step.selector, timeoutMs);
+    const inputType = el && el.getAttribute ? (el.getAttribute('type') || '').toLowerCase() : '';
+    if (!el || el.tagName !== 'INPUT' || inputType !== 'file') {
+      return {
+        ok: false,
+        message: 'The target is not a file input. Browser replay does not open the system file dialog.',
+        actual: el && el.tagName ? el.tagName : 'missing',
+      };
+    }
+    const name = step.paramName || 'file';
+    const bytes = bytesFromPayload(payload);
+    if (!bytes || bytes.length < 1) {
+      return {
+        ok: false,
+        message: `Choose the file for {{${name}}} in Run tests. It stays in memory for this run and is not stored.`,
+        expected: step.fileName || '',
+        actual: 'missing',
+      };
+    }
+    const fileName = fileBaseName(payload.name || step.fileName || 'file');
+    if (!fileName) {
+      return { ok: false, message: 'The selected file has no name.', expected: step.fileName || '', actual: 'unnamed' };
+    }
+    let assigned = false;
+    let reason = '';
+    try {
+      const file = new File([bytes], fileName, { type: payload.type || 'application/octet-stream' });
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      el.files = transfer.files;
+      assigned = !!(el.files && el.files.length === 1 && el.files[0].name === fileName);
+    } catch (error) {
+      reason = error && error.message ? error.message : 'assignment failed';
+    }
+    if (!assigned) {
+      return {
+        ok: false,
+        message: `The browser did not accept the file. Direct replay cannot open the system file dialog.${reason ? ` ${reason}` : ''}`,
+        expected: fileName,
+        actual: 'not set',
+      };
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return { ok: true, actual: `selected ${fileName}` };
   }
 
   if (firstLoad) {

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>File upload</title>
+</head>
+<body>
+  <h1>File upload</h1>
+  <label for="file-input">Choose a file</label>
+  <input id="file-input" data-testid="file-input" type="file" accept=".png,.txt">
+  <p data-testid="upload-msg"></p>
+  <ul data-testid="file-list"></ul>
+  <script>
+    const input = document.getElementById('file-input');
+    const message = document.querySelector('[data-testid="upload-msg"]');
+    const list = document.querySelector('[data-testid="file-list"]');
+    input.addEventListener('change', () => {
+      list.replaceChildren();
+      const file = input.files && input.files[0];
+      if (!file) {
+        message.textContent = '';
+        return;
+      }
+      if (!/\.(png|txt)$/i.test(file.name)) {
+        message.textContent = `${file.name}: type not allowed`;
+        return;
+      }
+      message.textContent = `Selected ${file.name}`;
+      const item = document.createElement('li');
+      item.dataset.testid = 'uploaded-item';
+      item.textContent = file.name;
+      list.append(item);
+    });
+  </script>
+</body>
+</html>

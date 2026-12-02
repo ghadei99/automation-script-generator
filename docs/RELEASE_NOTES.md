@@ -1,5 +1,13 @@
 # Release notes
 
+## 1.0.2 — 2 December 2026
+
+- A file input records one file parameter and the file name. The local path and the file contents are not stored.
+- Run tests asks for the file again. The bytes stay in memory for that run.
+- Browser replay sets the file on the input. If the browser refuses, the step fails and says that the system file dialog was not opened.
+- Playwright export uses `setInputFiles` with a path from the environment. Selenium uses `sendKeys` and Cypress uses `selectFile`, each with its own runtime path.
+- The store package still disables remote AI planning. `dist/browser-test-recorder-1.0.0.zip` and `dist/browser-test-recorder-1.0.1.zip` are unchanged. `npm run package` writes `dist/browser-test-recorder-1.0.2.zip`.
+
 ## 1.0.1 — 26 November 2026
 
 - Home shows saved-test and execution counts from extension storage, plus the latest run and whether recording is on.

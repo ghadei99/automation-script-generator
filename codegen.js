@@ -156,6 +156,7 @@ const METHOD_PREFIXES = {
   input: 'enter',
   select: 'choose',
   submit: 'submit',
+  upload: 'upload',
   dblclick: 'doubleClick',
   wait: 'waitFor',
   assertVisible: 'assertVisible',
@@ -298,7 +299,9 @@ function buildPageModel(actions) {
       methods.push({ name, type: action.type, selector: sel });
     }
     const args = [];
-    if (action.secret && (action.type === 'input' || action.type === 'select')) {
+    if (action.type === 'upload') {
+      args.push({ file: true, paramName: action.paramName || 'file' });
+    } else if (action.secret && (action.type === 'input' || action.type === 'select')) {
       args.push({ secret: true, paramName: action.paramName || 'secret' });
     } else if (action.type === 'input' || action.type === 'select') {
       args.push(action.value == null ? '' : String(action.value));
@@ -312,7 +315,7 @@ function buildPageModel(actions) {
 }
 
 function renderArg(arg, lang) {
-  if (arg && typeof arg === 'object' && arg.secret) return paramIdent(arg.paramName);
+  if (arg && typeof arg === 'object' && (arg.secret || arg.file)) return paramIdent(arg.paramName);
   if (arg && typeof arg === 'object' && arg.match) return lang === 'java' ? (arg.match === 'partial' ? 'true' : 'false') : jsString(arg.match);
   if (typeof arg === 'boolean') return String(arg);
   if (typeof arg === 'number') return String(arg);
@@ -325,19 +328,20 @@ function secretPrelude(calls, lang) {
   const lines = [];
   for (const call of calls) {
     for (const arg of call.args) {
-      if (!arg || !arg.secret || seen.has(arg.paramName)) continue;
+      if (!arg || (!arg.secret && !arg.file) || seen.has(arg.paramName)) continue;
       seen.add(arg.paramName);
       const ident = paramIdent(arg.paramName);
       const env = envName(arg.paramName);
+      const detail = arg.file ? `Missing environment variable ${env}. Set it to the file path for this run.` : `Missing environment variable ${env}`;
       if (lang === 'java') {
         lines.push(`        String ${ident} = System.getenv("${env}");`);
-        lines.push(`        if (${ident} == null || ${ident}.isEmpty()) throw new IllegalStateException("Missing environment variable ${env}");`);
+        lines.push(`        if (${ident} == null || ${ident}.isEmpty()) throw new IllegalStateException(${JSON.stringify(detail)});`);
       } else if (lang === 'js') {
         lines.push(`    const ${ident} = Cypress.env(${jsString(env)});`);
-        lines.push(`    if (!${ident}) throw new Error(${jsString(`Missing Cypress env ${env}`)});`);
+        lines.push(`    if (!${ident}) throw new Error(${jsString(detail)});`);
       } else {
         lines.push(`  const ${ident} = process.env[${jsString(env)}];`);
-        lines.push(`  if (!${ident}) throw new Error(${jsString(`Missing environment variable ${env}`)});`);
+        lines.push(`  if (!${ident}) throw new Error(${jsString(detail)});`);
       }
     }
   }
@@ -360,6 +364,8 @@ function renderSeleniumMethod(method) {
       return `    public void ${method.name}(boolean checked) {\n        ${wait}${flag}\n        if (element.isSelected() != checked) {\n            element.click();\n        }\n    }`;
     case 'input':
       return `    public void ${method.name}(String value) {\n        ${wait}${flag}\n        element.clear();\n        element.sendKeys(value);\n    }`;
+    case 'upload':
+      return `    public void ${method.name}(String filePath) {\n        ${wait}${flag}\n        element.sendKeys(filePath);\n    }`;
     case 'select':
       return `    public void ${method.name}(String value) {\n        ${wait}${flag}\n        new Select(element).selectByValue(value);\n    }`;
     case 'submit':
@@ -432,6 +438,8 @@ function renderCypressMethod(method) {
       return `  ${method.name}(checked) {\n    if (checked) ${locator}.check();${flag}\n    else ${locator}.uncheck();\n    return this;\n  }`;
     case 'input':
       return `  ${method.name}(value) {\n    ${locator}.clear().type(value);${flag}\n    return this;\n  }`;
+    case 'upload':
+      return `  ${method.name}(filePath) {\n    ${locator}.selectFile(filePath);${flag}\n    return this;\n  }`;
     case 'select':
       return `  ${method.name}(value) {\n    ${locator}.select(value);${flag}\n    return this;\n  }`;
     case 'submit':
@@ -484,6 +492,8 @@ function renderPlaywrightMethod(method) {
       return `  async ${method.name}(checked: boolean) {\n    if (checked) await ${locator}.check({ timeout: STEP_TIMEOUT });${flag}\n    else await ${locator}.uncheck({ timeout: STEP_TIMEOUT });\n  }`;
     case 'input':
       return `  async ${method.name}(value: string) {\n    await ${locator}.fill(value, { timeout: STEP_TIMEOUT });${flag}\n  }`;
+    case 'upload':
+      return `  async ${method.name}(filePath: string) {\n    await ${locator}.setInputFiles(filePath, { timeout: STEP_TIMEOUT });${flag}\n  }`;
     case 'select':
       return `  async ${method.name}(value: string) {\n    await ${locator}.selectOption(value, { timeout: STEP_TIMEOUT });${flag}\n  }`;
     case 'submit':

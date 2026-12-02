@@ -270,13 +270,55 @@ function sendToTab(tabId, message, timeoutMs) {
   });
 }
 
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+
 function paramsForStep(step, params) {
   if (!step.secret) return {};
   const name = step.paramName || 'secret';
   return { [name]: params && params[name] != null ? String(params[name]) : '' };
 }
 
-async function executeStepOnTab(tabId, step, timeoutMs, params) {
+function runtimeFiles(input) {
+  const out = {};
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
+  Object.entries(input).forEach(([key, value]) => {
+    const name = String(key).replace(/[^a-zA-Z0-9_]/g, '').slice(0, 40);
+    if (!name || !value || typeof value !== 'object') return;
+    let bytes = value.bytes;
+    if (typeof value.data === 'string' && value.data) {
+      const binary = atob(value.data);
+      bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    } else if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
+    else if (ArrayBuffer.isView(bytes)) bytes = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    else if (Array.isArray(bytes)) bytes = Uint8Array.from(bytes);
+    else return;
+    if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) return;
+    const fileName = String(value.name || '').replace(/\\/g, '/').split('/').pop().replace(/[\u0000-\u001f]/g, '').slice(0, 180);
+    if (!fileName || fileName === '.' || fileName === '..') return;
+    out[name] = { name: fileName, type: String(value.type || 'application/octet-stream').slice(0, 120), bytes };
+  });
+  return out;
+}
+
+function encodeBytes(bytes) {
+  const chunk = 0x8000;
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, Math.min(index + chunk, bytes.length)));
+  }
+  return btoa(binary);
+}
+
+function fileForStep(step, files) {
+  if (!step || step.type !== 'upload') return undefined;
+  const name = step.paramName || 'file';
+  const file = files && files[name];
+  if (!file) return undefined;
+  return { name: file.name, type: file.type, data: encodeBytes(file.bytes) };
+}
+
+async function executeStepOnTab(tabId, step, timeoutMs, params, files) {
   if (stopRequested) throw Object.assign(new Error('Execution stopped'), { actual: 'stopped' });
   let tab;
   try {
@@ -296,12 +338,14 @@ async function executeStepOnTab(tabId, step, timeoutMs, params) {
     return { actual };
   }
   await ensureContent(tabId);
-  const response = await sendToTab(tabId, {
+  const message = {
     type: 'execute-step',
     step,
     timeoutMs,
     params: paramsForStep(step, params),
-  }, timeoutMs);
+  };
+  if (step.type === 'upload') message.file = fileForStep(step, files);
+  const response = await sendToTab(tabId, message, timeoutMs);
   if (response.channelClosed && ['click', 'dblclick', 'submit'].includes(step.type)) {
     const settled = await waitForNavigationEffect(tabId, tab.url, timeoutMs);
     if (settled) {
@@ -426,13 +470,13 @@ async function archiveRun() {
   await chrome.storage.local.set({ runs: runs.slice(0, 30), activeRun });
 }
 
-async function runLoop(steps, tabId, params) {
+async function runLoop(steps, tabId, params, files) {
   const settings = await getSettings();
   try {
     const executed = await ASG.executeSequence(steps, {
       execute(step, timeoutMs) {
         const limit = step.type === 'navigate' ? (settings.navigationTimeoutMs || timeoutMs) : timeoutMs;
-        return executeStepOnTab(tabId, step, limit, params);
+        return executeStepOnTab(tabId, step, limit, params, files);
       },
     }, {
       timeoutMs: settings.stepTimeoutMs || 10000,
@@ -807,6 +851,9 @@ async function handleMessage(message, sender) {
     const params = message.params && typeof message.params === 'object' && !Array.isArray(message.params) ? message.params : {};
     const missing = ASG.missingSecretParams(steps, params);
     if (missing.length) throw new Error(ASG.missingSecretMessage(missing));
+    const files = runtimeFiles(message.files);
+    const missingFiles = ASG.missingFileParams(steps, files);
+    if (missingFiles.length) throw new Error(ASG.missingFileMessage(missingFiles));
     await chrome.tabs.get(message.tabId);
     stopRequested = false;
     activeRun = {
@@ -820,12 +867,13 @@ async function handleMessage(message, sender) {
       finishedAt: null,
       tabId: message.tabId,
       paramNames: ASG.listSecretParams(steps),
+      fileParams: ASG.listFileParams(steps),
       results: [],
       error: null,
     };
     await persistActive();
     await updateBadge();
-    runLoop(steps, message.tabId, params).catch((error) => console.error('run failed', error));
+    runLoop(steps, message.tabId, params, files).catch((error) => console.error('run failed', error));
     return { ok: true, run: { ...activeRun, results: [] } };
   }
 
