@@ -9,3 +9,7 @@ Version 1.0.1.
 - The extension does not run tests in the cloud, and it does not connect to Jira or Excel.
 - An AI proposal is not a passing test. Only a run can pass or fail.
 - Mock AI does not know account names or the page that appears after a successful login. Those steps need a person to fill them in before a run.
+
+## Download validation
+
+Only explicitly enabled same-origin direct download links are supported. Optional approval UI remains a manual release gate; default store package excludes downloads. Extension checks metadata only; Playwright may explicitly check local TXT/CSV content. See DOWNLOADS.md.

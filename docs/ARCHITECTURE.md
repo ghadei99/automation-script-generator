@@ -49,3 +49,7 @@ This is not a Chrome Web Store compliance determination. The policy notes are in
 ## Manifest V3
 
 The package contains no remote script, no `eval`, and no third-party script. The main-world file is packaged with the extension and is installed only for an origin the user started. A model response is still remote data. The extension treats it as a suggestion for a closed local interpreter, and only after the user approves it. That design choice is documented in `docs/AI_POLICY.md`. It is not by itself a claim that the package is Web Store compliant.
+
+## Managed file downloads
+
+1.0.3 adds lib/downloads.js and an atomic canonical download action. See DOWNLOADS.md for ID-based ownership, unsupported triggers, metadata privacy, Playwright-only content checks and fail-closed recovery.

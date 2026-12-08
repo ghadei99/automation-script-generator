@@ -51,3 +51,7 @@ Status on 2026-11-26 for version 1.0.0. Items are checked only when a command in
 2. Load the directory in a normal Chrome profile with Developer mode and record the demo by hand once. The acceptance run used headless Chrome and the DevTools load command, not the Load unpacked button.
 3. Confirm Settings has no proxy URL and no token you do not mean to keep in the browser profile.
 4. Do not commit `.env`, `node_modules/`, or `test-results/`.
+
+## 1.0.3 private release
+
+Both separately named packages loaded in Chrome; older ZIP hashes unchanged. Default package omits download permission and gates execution; private package has optional downloads. Both disable Live AI. Positive optional grant in headed Chrome is still required before public-store distribution of downloads. No store submission or LinkedIn upload. See SPRINT_V103.md.

@@ -221,7 +221,14 @@ export async function loadPackagedExtension(directory) {
       throw new Error('The packaged controller does not say that Live AI is omitted.');
     }
     if (notice.includes('Live proxy')) throw new Error('The packaged controller still offers Live AI.');
-    return { extensionId, title };
+    const config = await page.evaluate(() => ({ storeBuild: ASG.storeBuild, downloadsEnabled: ASG.downloadsEnabled }));
+    const manifest = JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8'));
+    const hasOptionalDownloads = (manifest.optional_permissions || []).includes('downloads');
+    if (!config.storeBuild || config.downloadsEnabled !== hasOptionalDownloads) throw new Error('Package download permission and feature gate disagree.');
+    await page.evaluate(() => document.querySelector('[data-view="recorder"]').click());
+    const disabled = await page.$eval('#downloadCapture', el => el.disabled);
+    if (disabled === config.downloadsEnabled) throw new Error('Recorder download control does not match package gate.');
+    return { extensionId, title, ...config, optionalDownloads: hasOptionalDownloads };
   } finally {
     await Promise.race([
       browser.close().catch(() => {}),

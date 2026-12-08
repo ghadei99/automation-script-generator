@@ -399,3 +399,7 @@ Chrome for the extension runs: Chrome/158.0.8127.38.
 `node test/screenshot.mjs`: 5/5.
 
 `node scripts/capture-store-ui.mjs`: 8/8. Home, the empty library, Recorder, Results, Mock AI, and the store package were captured from Chrome. The store package says Live AI is not included. The 1.0.1 zip SHA-256 is `08e231cb76be6dfeb0f9c3a46fdb6e205869a56e3e2616e1a171ea0b9e8470fa`. The 1.0.0 zip hash did not change.
+
+## 1.0.3 verification — 2026-12-08
+
+See SPRINT_V103.md for the full command-level report: 60 unit passes/1 live-provider skip, 17 real Chrome download checks, 5 actual capture checks, passing exported business-workflow Playwright, and the unchanged in-session extension reload limitation. AI-flow passed after a locator-preserving fixture correction and storage-based save assertion.
