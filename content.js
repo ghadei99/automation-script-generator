@@ -9,6 +9,7 @@
   const buffer = globalThis.__asgInputBuffer;
 
   function applyState(next) {
+    state.downloads = !!(next && next.downloads);
     state.recording = !!(next && next.recording);
     state.network = !!(next && next.network);
     state.origin = (next && next.origin) || '';
@@ -146,6 +147,15 @@
     const el = targetElement(event, 'click');
     if (!el || !el.matches) return;
     if (el.matches('input[type="checkbox"], input[type="radio"], input[type="file"]')) return;
+    if (state.downloads && el.matches('a[download]')) {
+      event.preventDefault(); event.stopImmediatePropagation();
+      const step = stamp(buildStep(el, 'download'), event);
+      step.download = { minBytes: 0 };
+      chrome.runtime.sendMessage({ type: 'recorder:download', step }, response => {
+        if (chrome.runtime.lastError || !response || !response.ok) console.warn('Download validation did not complete. Check permission and link support.');
+      });
+      return;
+    }
     emit(stamp(buildStep(el, 'click'), event));
   }
 
@@ -315,6 +325,11 @@
     const step = message.step || {};
     const timeoutMs = message.timeoutMs || 10000;
     const params = message.params || {};
+    if (step.type === 'downloadLink') {
+      const el = await waitForOne(step.selector, timeoutMs);
+      if (!el.matches('a[download]') || el.target === '_blank') throw new Error('Unsupported download trigger. Use a direct same-origin link with a download attribute, not JavaScript, blob or multiple downloads.');
+      return { ok: true, href: el.href };
+    }
     if (step.type === 'click' || step.type === 'dblclick') {
       const el = await waitForOne(step.selector, timeoutMs);
       el.scrollIntoView({ block: 'center', inline: 'nearest' });

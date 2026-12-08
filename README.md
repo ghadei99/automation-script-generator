@@ -85,3 +85,9 @@ Put `http://127.0.0.1:8787` and the same proxy token in Settings, choose Live pr
 - Replay cannot drive `chrome://` pages, the Chrome Web Store, or other non-http(s) URLs. Start tells you that.
 - A full Reload from `chrome://extensions` in the automated session blocks the extension page afterwards. The acceptance run instead terminates the service worker and reads the saved test back through a new one.
 - AI output is data for the local step runner. The extension does not evaluate model text as JavaScript.
+
+## Advanced file automation (1.0.3)
+
+Open `/documents.html` on the local demo for create, save, search, edit, attachment selection and TXT/CSV exports. In Recorder, opt into direct-link download validation before Start. Configure expected filename, extension, completion/interruption, MIME and byte limits in Test steps. Extension checks metadata only. Optional content assertions are Playwright-only. See [download architecture and limitations](docs/DOWNLOADS.md).
+
+`node test/download-browser.mjs` runs real download tests using a temporary permission-provisioned manifest. `node scripts/capture-v103-demo.mjs` captures real Chrome scenes, actual replay/results and exported Playwright execution; video assembly is separate. The positive optional permission prompt requires manual headed verification before enabling this feature in a store build.

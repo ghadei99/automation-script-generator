@@ -157,6 +157,7 @@ const METHOD_PREFIXES = {
   select: 'choose',
   submit: 'submit',
   upload: 'upload',
+  download: 'download',
   dblclick: 'doubleClick',
   wait: 'waitFor',
   assertVisible: 'assertVisible',
@@ -290,13 +291,13 @@ function buildPageModel(actions) {
     if (!METHOD_PREFIXES[action.type]) continue;
     const sel = exportSelector(action.selector);
     const key = sel
-      ? `${action.type}:${sel.strategy}:${sel.attr || ''}:${sel.value}:${sel.name || ''}`
+      ? `${action.type}:${sel.strategy}:${sel.attr || ''}:${sel.value}:${sel.name || ''}:${action.type === 'download' ? JSON.stringify(action.download) : ''}`
       : action.type;
     let name = methodKeyToName.get(key);
     if (!name) {
       name = uniqueName(`${METHOD_PREFIXES[action.type]}${toIdentifier(methodLabel(sel))}`);
       methodKeyToName.set(key, name);
-      methods.push({ name, type: action.type, selector: sel });
+      methods.push({ name, type: action.type, selector: sel, download: action.download });
     }
     const args = [];
     if (action.type === 'upload') {
@@ -387,6 +388,7 @@ function renderSeleniumMethod(method) {
 }
 
 function renderSelenium(actions) {
+  if ((actions || []).some(s => s.type === 'download')) throw new Error('Download validation is unsupported in this framework. Export Playwright or remove the download step explicitly.');
   const { methods, calls } = buildPageModel(actions);
   const pageClass = [
     'import org.openqa.selenium.By;',
@@ -461,6 +463,7 @@ function renderCypressMethod(method) {
 }
 
 function renderCypress(actions) {
+  if ((actions || []).some(s => s.type === 'download')) throw new Error('Download validation is unsupported in this framework. Export Playwright or remove the download step explicitly.');
   const { methods, calls } = buildPageModel(actions);
   const pageClass = ['class RecordedPage {', methods.map(renderCypressMethod).filter(Boolean).join('\n\n'), '}', '', 'export default RecordedPage;'].join('\n');
   const callLines = calls.map((call) => `    page.${call.name}(${call.args.map((arg) => renderArg(arg, 'js')).join(', ')});`);
@@ -478,7 +481,33 @@ function renderCypress(actions) {
   return `// ==== RecordedPage.js ====\n${pageClass}\n\n// ==== recorded.cy.js ====\n${testFile}`;
 }
 
+function playwrightDownloadMethod(method) {
+  const rules = method.download || { state: 'complete', minBytes: 1 };
+  if (rules.mime) throw new Error('Playwright download events do not expose reliable MIME metadata. Remove the MIME assertion explicitly to export.');
+  const locator = playwrightLocator(method.selector, 'this.page');
+  return `  async ${method.name}() {
+    // Register BEFORE triggering. Native Playwright event; no fabricated completion.
+    const pending = this.page.waitForEvent('download', { timeout: STEP_TIMEOUT });
+    const [download] = await Promise.all([pending, ${locator}.click({ timeout: STEP_TIMEOUT })]);
+    const rules = JSON.parse(${jsString(JSON.stringify(rules))});
+    const filename = download.suggestedFilename();
+    if (rules.filename) expect(filename).toBe(rules.filename);
+    if (rules.extension) expect(filename.toLowerCase().endsWith('.' + rules.extension.toLowerCase())).toBeTruthy();
+    const failure = await download.failure();
+    if (rules.state === 'interrupted') { expect(failure).not.toBeNull(); return; }
+    expect(failure).toBeNull();
+    const filePath = await download.path();
+    if (!filePath) throw new Error('Download completed without a local file available for size verification');
+    const size = (await stat(filePath)).size;
+    expect(size).toBeGreaterThanOrEqual(rules.minBytes ?? 1);
+    if (rules.maxBytes != null) expect(size).toBeLessThanOrEqual(rules.maxBytes);
+    if (rules.contentIncludes) expect(await readFile(filePath, 'utf8')).toContain(rules.contentIncludes);
+    if (process.env.SAVE_DOWNLOADS === '1') await download.saveAs(test.info().outputPath('downloads', filename));
+  }`;
+}
+
 function renderPlaywrightMethod(method) {
+  if (method.type === 'download') return playwrightDownloadMethod(method);
   const locator = method.selector ? playwrightLocator(method.selector, 'this.page') : null;
   const flag = fragileComment(method.selector);
   switch (method.type) {
@@ -517,7 +546,9 @@ function renderPlaywrightMethod(method) {
 function renderPlaywright(actions) {
   const { methods, calls } = buildPageModel(actions);
   const pageClass = [
-    "import { expect, Page } from '@playwright/test';",
+    (actions || []).some(s => s.type === 'download')
+      ? "import { expect, Page, test } from '@playwright/test';\nimport { stat, readFile } from 'node:fs/promises';"
+      : "import { expect, Page } from '@playwright/test';",
     '',
     'const STEP_TIMEOUT = 10000;',
     '',

@@ -5,6 +5,7 @@ importScripts(
   'lib/redact.js',
   'lib/selectors.js',
   'lib/schema.js',
+  'lib/downloads.js',
   'lib/reducer.js',
   'lib/ai.js',
   'lib/runner.js',
@@ -39,6 +40,7 @@ function publicState() {
   return {
     ok: true,
     recording: !!(session && session.status === 'recording'),
+    downloads: !!(session && session.downloadCapture && session.status === 'recording'),
     network: !!(session && session.networkCapture && session.status === 'recording'),
     paused: !!(session && session.status === 'paused'),
     origin: session ? session.origin : '',
@@ -318,6 +320,24 @@ function fileForStep(step, files) {
   return { name: file.name, type: file.type, data: encodeBytes(file.bytes) };
 }
 
+async function executeLinkedDownload(tabId, step, timeoutMs, replay = true) {
+  if (ASG.downloadsEnabled === false) throw new Error('Download validation is withheld from this store build pending optional-permission approval verification.');
+  if (!await chrome.permissions.contains({ permissions: ['downloads'] })) throw new Error('Download permission denied. Enable download validation in Recorder first.');
+  if (replay && step.download.contentIncludes) throw new Error('File content assertion is Playwright-only. Extension validates metadata only.');
+  await ensureContent(tabId);
+  const response = await sendToTab(tabId, { type: 'execute-step', step: { ...step, type: 'downloadLink' }, timeoutMs }, timeoutMs);
+  if (!response.ok) throw new Error(response.message || 'Unsupported download link');
+  const url = new URL(response.href);
+  const tab = await chrome.tabs.get(tabId);
+  if (!['http:', 'https:'].includes(url.protocol) || url.origin !== ASG.originOf(tab.url) || url.search || url.hash || url.username || url.password) throw new Error('Only direct same-origin HTTP(S) download links without query parameters are supported');
+  return ASG.downloadFile({
+    permitted: () => chrome.permissions.contains({ permissions: ['downloads'] }),
+    start: url => chrome.downloads.download({ url, saveAs: false, conflictAction: 'uniquify' }),
+    search: id => chrome.downloads.search({ id }),
+    cancel: id => chrome.downloads.cancel(id),
+  }, url.href, replay ? step.download : ASG.sanitizeDownload({ minBytes: 0 }), { timeoutMs, shouldStop: () => replay && stopRequested });
+}
+
 async function executeStepOnTab(tabId, step, timeoutMs, params, files) {
   if (stopRequested) throw Object.assign(new Error('Execution stopped'), { actual: 'stopped' });
   let tab;
@@ -326,6 +346,7 @@ async function executeStepOnTab(tabId, step, timeoutMs, params, files) {
   } catch (error) {
     throw Object.assign(new Error('The browser tab closed during execution'), { actual: 'tab closed' });
   }
+  if (step.type === 'download') return executeLinkedDownload(tabId, step, timeoutMs);
   if (step.type === 'navigate') return navigateTab(tabId, step.url, timeoutMs);
   if (step.type === 'assertUrl') {
     const actual = tab.url || '';
@@ -623,6 +644,8 @@ async function beginRecording(message) {
   if (!tab.url || (reason && reason !== 'ignore')) throw new Error(reason || 'Open an http or https page before recording.');
   if (!(await hasOriginPermission(tab.url))) throw new Error(`Permission was not granted for ${ASG.originOf(tab.url)}.`);
   if (session && session.status === 'recording') throw new Error('A recording is already running. Stop it before starting another.');
+  if (message.downloadCapture && ASG.downloadsEnabled === false) throw new Error('Download validation is not included in this store build.');
+  if (message.downloadCapture && !await chrome.permissions.contains({ permissions: ['downloads'] })) throw new Error('Download permission denied.');
   const previous = session;
   const next = ASG.createSession({
     tabId: tab.id,
@@ -630,6 +653,7 @@ async function beginRecording(message) {
     url: tab.url,
     networkCapture: !!message.networkCapture,
   });
+  next.downloadCapture = !!message.downloadCapture;
   try {
     await ensureRegisteredScripts(next);
     await injectNow(tab.id, next.networkCapture);
@@ -662,6 +686,7 @@ async function handleMessage(message, sender) {
     return {
       ok: true,
       recording: sameTab && session.status === 'recording',
+      downloads: sameTab && !!session.downloadCapture && session.status === 'recording',
       network: sameTab && session.networkCapture && session.status === 'recording',
       origin: session ? session.origin : '',
       status: session ? session.status : 'idle',
@@ -679,6 +704,32 @@ async function handleMessage(message, sender) {
         : { kind: 'ui', step: message.step };
       const next = ASG.reduceEvent(session, event);
       if (next !== session) await saveSession(next);
+    });
+    return { ok: true };
+  }
+
+  if (message.type === 'recorder:download') {
+    if (!session || session.status !== 'recording' || !session.downloadCapture || !sender.tab || sender.tab.id !== session.tabId || ASG.originOf(sender.tab.url) !== session.origin) throw new Error('Download recording is not enabled for this tab');
+    const step = ASG.sanitizeStep(message.step, session.steps.length);
+    if (step.type !== 'download') throw new Error('Expected download action');
+    step.unresolved = true;
+    step.warning = 'Download observation pending. If interrupted, record this link again before running.';
+    const sourceSession = session.id;
+    await withLock(async () => { await saveSession(ASG.reduceEvent(session, { kind: 'ui', step })); });
+    const stepId = step.id;
+    let result;
+    try { result = await executeLinkedDownload(sender.tab.id, step, 20000, false); }
+    catch (error) {
+      await withLock(async () => {
+        if (session && session.id === sourceSession) await saveSession({ ...session, steps: session.steps.map(s => s.id === stepId ? { ...s, unresolved: true, warning: error.message.slice(0, 500) } : s) });
+      });
+      throw error;
+    }
+    await withLock(async () => {
+      if (!session || session.id !== sourceSession) return;
+      const observed = result.download;
+      const steps = session.steps.map(s => s.id === stepId ? { ...s, unresolved: false, warning: '', download: ASG.sanitizeDownload({ filename: observed.filename, extension: observed.filename.includes('.') ? observed.filename.split('.').pop() : '', mime: '', minBytes: observed.bytes > 0 ? 1 : 0 }) } : s);
+      await saveSession({ ...session, steps });
     });
     return { ok: true };
   }

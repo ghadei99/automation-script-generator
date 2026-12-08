@@ -97,14 +97,15 @@ try {
   const edited = await ui.evaluate(() => {
     const input = [...document.querySelectorAll('input')].find((node) => node.value.includes('Assert text'));
     if (!input) return false;
-    input.value = 'Assert text equals "Wrong message"';
+    input.value = 'Assert text equals "Wrong message" on data-testid=error';
     input.dispatchEvent(new Event('change', { bubbles: true }));
     return true;
   });
   if (!edited) throw new Error('The error assertion was not offered for editing');
   await clickButton(ui, 'Approve and save');
-  await ui.waitForFunction(() => document.body.innerText.includes('Invalid login shows an error'), { timeout: 8000 });
-  record('Approved plan is saved for review', true, 'Approve and save stored the edited proposal');
+  await ui.waitForFunction(async () => { const d = await chrome.storage.local.get('tests'); return (d.tests || []).some(t => t.name === 'Invalid login shows an error and stays here'); }, { polling: 100, timeout: 8000 });
+  const saved = await ui.evaluate(async () => { const d = await chrome.storage.local.get('tests'); return (d.tests || []).some(t => t.name === 'Invalid login shows an error and stays here'); });
+  record('Approved plan is saved for review', saved, 'Verified saved test in extension storage');
 
   await clickButton(ui, 'Run tests');
   await site.bringToFront();

@@ -46,3 +46,7 @@ You can delete the extension's stored data from `chrome://extensions`. Refusing 
 ## Contact
 
 Privacy questions: https://github.com/ghadei99/automation-script-generator
+
+## Optional download validation (1.0.3)
+
+Opt-in `downloads` permission enables a managed direct-link action on the selected recording/test tab. The extension queries only the ID returned by its own explicit native download operation; it does not inspect global download history. It stores filename basenames, MIME/state and byte counts, never paths or file contents. Exported local Playwright tests may explicitly read controlled TXT/CSV content; that does not run inside the extension or transmit data. See DOWNLOADS.md for limits and release gating.

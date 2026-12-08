@@ -1,7 +1,7 @@
 {
   "name": "automation-script-generator",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Chrome extension that records a site you choose and replays it as a test.",
   "scripts": {
     "test": "node --test test/*.test.mjs",
@@ -15,7 +15,10 @@
     "test:file-upload": "node test/file-upload.mjs",
     "test:shop": "node test/shop.mjs",
     "test:recorder-start": "node test/recorder-start.mjs",
-    "package": "node scripts/package-extension.mjs"
+    "package": "node scripts/package-extension.mjs",
+    "test:downloads": "node test/download-browser.mjs",
+    "video:capture": "node scripts/capture-v103-demo.mjs",
+    "video:render": "python3 scripts/render-v103-video.py"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",

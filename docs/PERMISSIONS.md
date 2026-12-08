@@ -15,3 +15,7 @@ Product: Browser Test Recorder 1.0.1. Manifest V3.
 Recording stays off until the user presses Start. Only the chosen tab is recorded, and only while the status is Recording. Network capture is off unless the user opts in, and captured calls are redacted before they are stored.
 
 The store package does not include a provider key, a proxy token, or the local AI proxy.
+
+## Optional download validation (1.0.3)
+
+Opt-in `downloads` permission enables a managed direct-link action on the selected recording/test tab. The extension queries only the ID returned by its own explicit native download operation; it does not inspect global download history. It stores filename basenames, MIME/state and byte counts, never paths or file contents. Exported local Playwright tests may explicitly read controlled TXT/CSV content; that does not run inside the extension or transmit data. See DOWNLOADS.md for limits and release gating.

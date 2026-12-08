@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const PACKAGE_VERSION = '1.0.2';
+export const PACKAGE_VERSION = '1.0.3';
 export const PACKAGE_FILES = [
   'manifest.json',
   'background.js',
@@ -23,6 +23,7 @@ export const PACKAGE_FILES = [
   'lib/redact.js',
   'lib/selectors.js',
   'lib/schema.js',
+  'lib/downloads.js',
   'lib/reducer.js',
   'lib/ai.js',
   'lib/runner.js',
@@ -104,9 +105,9 @@ function zipStore(files) {
   return Buffer.concat([...locals, centralDir, end]);
 }
 
-export function storeBuildSource() {
+export function storeBuildSource(downloadsEnabled = false) {
   return `(function (root) {
-  const api = { storeBuild: true };
+  const api = { storeBuild: true, downloadsEnabled: ${downloadsEnabled === true} };
   root.ASG = root.ASG || {};
   Object.assign(root.ASG, api);
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -124,14 +125,16 @@ export async function createPackage(options = {}) {
   const files = [];
   for (const name of PACKAGE_FILES) {
     const data = name === 'lib/build.js'
-      ? Buffer.from(storeBuildSource())
+      ? Buffer.from(storeBuildSource(options.privateDownloads))
+      : name === 'manifest.json' && !options.privateDownloads
+        ? Buffer.from(JSON.stringify({ ...manifest, optional_permissions: [] }, null, 2))
       : await readFile(path.join(root, name));
     files.push({ name, data });
   }
   const archive = zipStore(files);
   const directory = options.outDir || path.join(root, 'dist');
   await mkdir(directory, { recursive: true });
-  const zipPath = path.join(directory, `browser-test-recorder-${PACKAGE_VERSION}.zip`);
+  const zipPath = path.join(directory, `browser-test-recorder-${PACKAGE_VERSION}${options.privateDownloads ? '-private-downloads' : ''}.zip`);
   await writeFile(zipPath, archive);
   return { zipPath, bytes: archive.length, sha256: createHash('sha256').update(archive).digest('hex') };
 }

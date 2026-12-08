@@ -1,3 +1,4 @@
+let downloadCaptureRequested = false;
 const views = ['home', 'recorder', 'steps', 'library', 'run', 'results', 'export', 'ai', 'settings'];
 let view = 'home';
 let model = { session: null, tests: [], runs: [], activeRun: null, settings: defaultSettings() };
@@ -126,6 +127,7 @@ function stepTitle(step) {
     case 'checkbox': return `${step.checked ? 'Check' : 'Uncheck'} ${target}`;
     case 'radio': return `Choose ${target}`;
     case 'submit': return `Submit ${target}`;
+    case 'download': return `Download and validate ${step.download && step.download.filename || target}`;
     case 'upload': return `Choose file {{${step.paramName || 'file'}}}`;
     case 'wait': return `Wait for ${target}`;
     case 'assertVisible': return `Visible ${target}`;
@@ -479,6 +481,19 @@ function renderRecorder() {
       'Capture API calls for this site (off by default, redacted)'
     )
   );
+  box.append(h('label', { class: 'inline' }, h('input', {
+    type: 'checkbox', id: 'downloadCapture', checked: session && ['recording', 'paused'].includes(session.status) ? !!session.downloadCapture : downloadCaptureRequested,
+    disabled: ASG.downloadsEnabled === false || session && ['recording', 'paused'].includes(session.status),
+    onchange: async (event) => {
+      downloadCaptureRequested = event.target.checked;
+      if (event.target.checked) {
+        try { downloadCaptureRequested = await chrome.permissions.request({ permissions: ['downloads'] }); event.target.checked = downloadCaptureRequested; }
+        catch (_) { downloadCaptureRequested = false; event.target.checked = false; }
+        if (!event.target.checked) { errorText = 'Download permission denied. No downloads will be monitored.'; updateChrome(); }
+      }
+    },
+  }), ASG.downloadsEnabled === false ? 'Download validation is withheld from this store build (permission approval pending verification)' : 'Validate direct download links (opt-in; metadata only)'));
+  box.append(h('p', { class: 'muted' }, 'Only direct same-origin links with a download attribute are supported. JS/blob, new-window and multiple-download triggers are unsupported. No global downloads are monitored.'));
   if (session) {
     box.append(h('div', { class: 'card' },
       h('strong', {}, `${session.steps.length} steps`),
@@ -548,7 +563,7 @@ async function startRecording() {
   try {
     const networkBox = document.getElementById('networkCapture');
     const networkCapture = !!(networkBox && networkBox.checked);
-    await send({ type: 'session:start', tabId: targetTab.id, networkCapture });
+    await send({ type: 'session:start', tabId: targetTab.id, networkCapture, downloadCapture: !!document.getElementById('downloadCapture')?.checked });
     await reload();
     view = 'recorder';
     render();
@@ -704,6 +719,21 @@ function renderStepEditor(step) {
       type: 'text', value: step.value || '',
       onchange: (event) => updateSelected({ value: event.target.value }),
     })));
+  }
+  if (step.type === 'download') {
+    const rules = step.download || ASG.sanitizeDownload({});
+    const patch = (key, value) => updateSelected({ download: { ...rules, [key]: value } });
+    fields.push(h('div', { class: 'card' }, 'Atomic linked download. Extension checks metadata, never file contents. Optional permission required. Duplicate on-disk names can change the actual filename.'));
+    for (const [key, label] of [['filename', 'Expected filename'], ['extension', 'Filename extension'], ['mime', 'Expected MIME (extension only)']]) {
+      fields.push(labeled(label, h('input', { value: rules[key] || '', onchange: e => patch(key, e.target.value) })));
+    }
+    for (const [key, label] of [['minBytes', 'Minimum bytes (1 = non-empty)'], ['maxBytes', 'Maximum bytes (blank = no limit)']]) {
+      fields.push(labeled(label, h('input', { type: 'number', min: '0', value: rules[key] == null ? '' : String(rules[key]), onchange: e => patch(key, e.target.value === '' ? null : Number(e.target.value)) })));
+    }
+    fields.push(labeled('Download timeout (ms)', h('input', { type: 'number', min: '100', max: '120000', value: String(step.timeoutMs || 10000), onchange: e => updateSelected({timeoutMs:Number(e.target.value)}) })));
+    fields.push(labeled('Expected terminal state', h('select', { onchange: e => patch('state', e.target.value) },
+      ...['complete', 'interrupted'].map(v => h('option', { value: v, selected: rules.state === v }, v)))));
+    fields.push(labeled('Content contains (TXT/CSV; Playwright only; blocks extension run)', h('input', { value: rules.contentIncludes || '', onchange: e => patch('contentIncludes', e.target.value) })));
   }
   if (step.secret) fields.push(h('div', { class: 'card' }, `Secret parameter {{${step.paramName}}}. The recorded value was not stored.`));
   if (step.type === 'checkbox') {
@@ -1209,6 +1239,10 @@ function renderExport() {
 }
 
 function generated(framework, steps, apiCalls) {
+  try { return generatedChecked(framework, steps, apiCalls); } catch (error) { return `UNSUPPORTED EXPORT: ${error.message}`; }
+}
+
+function generatedChecked(framework, steps, apiCalls) {
   if (framework === 'selenium') return CodeGen.renderSelenium(steps);
   if (framework === 'cypress') return CodeGen.renderCypress(steps);
   if (framework === 'restassured') return CodeGen.renderRestAssured(apiCalls);

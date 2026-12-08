@@ -14,8 +14,11 @@ test('the store package keeps the manifest at the root and leaves out developmen
     const packed = await createPackage({ outDir: directory });
     const inspected = await inspectPackage(packed.zipPath);
     assert.equal(inspected.manifest.manifest_version, 3);
-    assert.equal(inspected.manifest.version, '1.0.2');
+    assert.equal(inspected.manifest.version, '1.0.3');
     assert.equal(inspected.manifest.name, 'Browser Test Recorder');
+    assert.deepEqual(inspected.manifest.optional_permissions, []);
+    assert.match(storeBuildSource(), /downloadsEnabled: false/);
+    assert.match(storeBuildSource(true), /downloadsEnabled: true/);
     await rm(inspected.directory, { recursive: true, force: true });
   } finally {
     await rm(directory, { recursive: true, force: true });
