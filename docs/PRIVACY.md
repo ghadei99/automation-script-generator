@@ -1,7 +1,7 @@
-# Privacy policy
+# Privacy Policy
 
-Browser Test Recorder
-Version 1.0.1
+Automation Script Generator
+Version 1.0.4
 Effective 26 November 2026
 
 This policy describes the Browser Test Recorder extension published for the Chrome Web Store.
